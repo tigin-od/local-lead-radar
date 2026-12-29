@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-lead-radar"
+version = "0.1.0"
+description = "Find local businesses with incomplete OpenStreetMap listings and track them through a sales pipeline."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Ali Armağan" }]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/tigin-od/local-lead-radar"
+
+[project.scripts]
+lead-radar = "lead_radar.cli:main"
+
+[tool.setuptools]
+packages = ["lead_radar"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
