@@ -1,10 +1,51 @@
+<p align="center">
+  <img src="docs/banner.svg" alt="Local Lead Radar: find incomplete local listings, rank the gaps, track outreach." width="100%">
+</p>
+
 # Local Lead Radar
 
 Find local businesses with incomplete map listings, rank them, and track your outreach in a plain CSV file.
 
 A small command-line tool for web designers and marketing freelancers. It uses OpenStreetMap, needs no API key, and has zero runtime dependencies. Grok can optionally analyse reviews and write outreach drafts.
 
+[![CI](https://github.com/tigin-od/local-lead-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/tigin-od/local-lead-radar/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 > Türkçe: OpenStreetMap'te eksik kaydı olan yerel işletmeleri bulur, puanlar ve satış takibini tek bir CSV dosyasında tutar.
+
+## Quick start
+
+Requires Python 3.10 or newer.
+
+```bash
+pipx install git+https://github.com/tigin-od/local-lead-radar.git
+
+# Scan a district for reachable businesses with no website listed, and save the top 5
+lead-radar scan "Ümraniye, Istanbul" --missing website --reachable -n 5 --save
+
+# Track progress
+lead-radar summary
+```
+
+You can also run it from a clone without installing: `python3 -m lead_radar --help`.
+
+## Contents
+
+- [The problem](#the-problem)
+- [Features](#features)
+- [Demo](#demo)
+- [Install](#install)
+- [Usage](#usage)
+- [Sample output](#sample-output)
+- [How scoring works](#how-scoring-works)
+- [Pipeline](#pipeline)
+- [Grok integration](#grok-integration)
+- [Built with Grok Bot](#built-with-grok-bot)
+- [Limitations](#limitations)
+- [Responsible use](#responsible-use)
+- [Development](#development)
+- [License](#license)
 
 ## The problem
 
@@ -19,6 +60,16 @@ Freelancers who sell websites, online booking or listing clean-up to local busin
 - **Weekly summary.** Counts per stage, activity in the last 7 days, and leads stuck in `sent` for more than 14 days.
 - **Review themes and drafts.** Works offline with keyword matching and templates, in English or Turkish. Optional Grok integration.
 - **Never sends anything.** Drafts stay in your CSV until you decide what to do with them.
+
+## Demo
+
+The recording below is drawn from a live scan of Ümraniye, Istanbul on 30 December 2026, then from the offline `reviews`, `draft`, `update` and `summary` commands. Counts, scores, categories and gaps are real. Business names and OSM ids have been replaced. Review text is fictional and comes from [`examples/reviews.txt`](examples/reviews.txt).
+
+![Terminal recording of a live scan, review clustering, an unsent draft, and a pipeline summary](docs/terminal-demo.gif)
+
+Still frame of the same scan:
+
+![Terminal output of lead-radar scan with anonymized business names](docs/terminal-scan.png)
 
 ## Install
 
@@ -63,7 +114,7 @@ Categories: `restaurant`, `cafe`, `dentist`, `clinic`, `veterinary`, `car_repair
 
 The pipeline lives in `./leads.csv`. Change it with `--db` or `LEAD_RADAR_DB`. Add `--lang tr` to `reviews` or `draft` for Turkish.
 
-### Sample output
+## Sample output
 
 From a live scan of Ümraniye, Istanbul in December 2026. Counts, scores, categories and gaps are real; business names and OSM ids have been replaced.
 
@@ -71,13 +122,13 @@ From a live scan of Ümraniye, Istanbul in December 2026. Counts, scores, catego
 Ümraniye, İstanbul, Marmara Bölgesi, Türkiye
 191 businesses found, 16 match, showing 5
 
-SCORE  OSM ID           CATEGORY    NAME             GAPS
------  ---------------  ----------  ---------------  ------------------------------------------
-80     node/1004        restaurant  Example Diner D  website,opening_hours,social,email,address
-80     node/1003        restaurant  Example Grill C  website,opening_hours,social,email,address
-80     way/1002         beauty      Example Salon B  website,opening_hours,social,email,address
-80     node/1001        veterinary  Example Vet A    website,opening_hours,social,email,address
-75     node/1005        cafe        Example Cafe E   website,opening_hours,social,email
+SCORE  OSM ID     CATEGORY    NAME             GAPS
+-----  ---------  ----------  ---------------  ------------------------------------------
+80     node/1001  veterinary  Example Vet A    website,opening_hours,social,email,address
+80     way/1002   beauty      Example Salon B  website,opening_hours,social,email,address
+80     node/1003  restaurant  Example Grill C  website,opening_hours,social,email,address
+80     node/1004  restaurant  Example Diner D  website,opening_hours,social,email,address
+75     node/1005  veterinary  Example Vet E    website,opening_hours,social,email
 
 Added 5 new lead(s) to leads.csv (0 already tracked).
 
@@ -179,6 +230,13 @@ lead-radar draft node/1001 --from Alex
 ## Built with Grok Bot
 
 This project started as a one-off research task: I asked my Grok Bot assistant, Kael, to find businesses in Ümraniye with incomplete map listings. That list was useful once and then went stale. I decided what the reusable version should do, and Kael wrote the code and tests, ran it against live OpenStreetMap data, and published this repository. The live run exposed junk results such as shops named "17" and public health centres, which are now filtered out.
+
+## Limitations
+
+- **A missing tag is not proof.** OpenStreetMap is volunteer-mapped. A gap score is a hint for where to look, not a verified fact about the business.
+- **Grok is optional and mocked in tests.** Review clustering and drafting work offline. The Grok path is covered by mocked tests only and has not yet been run against the live API.
+- **Nothing is sent.** Drafts stay in the CSV. You decide whether to contact a business.
+- **Public map data and reviews you supply.** The tool does not scrape review sites.
 
 ## Responsible use
 
