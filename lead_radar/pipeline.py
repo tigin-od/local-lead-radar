@@ -16,6 +16,9 @@ STALE_DAYS = 14
 COLUMNS = [
     "osm_id", "name", "category", "score", "gaps", "stage", "added", "updated",
     "phone", "email", "website", "complaints", "notes", "draft",
+    "verification", "osm_gaps", "osm_only_gaps", "google_filled",
+    "rating", "review_count", "low_star_reviews", "reviews_sampled",
+    "platforms", "platform_urls", "google_maps_uri", "google_place_id",
 ]
 OSM_ID = re.compile(r"^(node|way|relation)/\d+$")
 
@@ -51,6 +54,8 @@ class Pipeline:
                     raise PipelineError(f"{self.path} is not a pipeline file (missing: {', '.join(sorted(missing))})")
                 for raw in reader:
                     row = {c: _unescape(raw.get(c) or "") for c in COLUMNS}
+                    if not row["verification"]:
+                        row["verification"] = "unverified"
                     check_stage(row["stage"])
                     self.rows[row["osm_id"]] = row
 
@@ -77,10 +82,21 @@ class Pipeline:
             return False
         day = (today or date.today()).isoformat()
         row = dict.fromkeys(COLUMNS, "")
+        low = "|".join(
+            f"{r.get('rating') or '?'}:{r.get('text', '')}" for r in lead.low_star_reviews if r.get("text")
+        )
         row.update(
             osm_id=lead.osm_id, name=lead.name, category=lead.category, score=str(lead.score),
             gaps="|".join(lead.gaps), stage=stage, added=day, updated=day,
             phone=lead.phone, email=lead.email, website=lead.website,
+            verification=lead.verification or "unverified",
+            osm_gaps="|".join(lead.osm_gaps), osm_only_gaps="|".join(lead.osm_only_gaps),
+            google_filled="|".join(lead.google_filled),
+            rating="" if lead.rating is None else str(lead.rating),
+            review_count="" if lead.review_count is None else str(lead.review_count),
+            low_star_reviews=low, reviews_sampled=str(lead.reviews_sampled or ""),
+            platforms="|".join(lead.platforms), platform_urls="|".join(lead.platform_urls),
+            google_maps_uri=lead.google_maps_uri, google_place_id=lead.google_place_id,
         )
         self.rows[lead.osm_id] = row
         return True

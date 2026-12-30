@@ -55,6 +55,18 @@ def test_summary_and_stale(tmp_path):
     assert s["stale"] == [{"osm_id": "node/1", "name": "Çınar Kafe", "days": 19}]
 
 
+def test_old_csv_without_verification_columns_loads(tmp_path):
+    path = tmp_path / "old.csv"
+    path.write_text(
+        "osm_id,name,category,score,gaps,stage,added,updated,phone,email,website,complaints,notes,draft\n"
+        "node/1,Cafe,cafe,35,website,new,2026-12-01,2026-12-01,,,,,,\n",
+        encoding="utf-8",
+    )
+    row = Pipeline(path).get("node/1")
+    assert row["verification"] == "unverified"
+    assert row["platforms"] == ""
+
+
 def test_note_does_not_reset_age(tmp_path):
     p = make(tmp_path)
     p.update("node/1", "sent", today=D)

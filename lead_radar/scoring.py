@@ -17,6 +17,9 @@ GAPS: dict[str, tuple[int, tuple[str, ...]]] = {
     "address": (5, ("addr:street", "addr:full", "addr:place", "addr:housenumber")),
 }
 
+# Fields a Google Places lookup can speak to. Email and social stay OSM-only.
+GOOGLE_FIELDS = ("website", "phone", "opening_hours", "address")
+
 
 def tag_value(tags: dict[str, str], gap: str) -> str:
     for key in GAPS[gap][1]:
@@ -48,6 +51,26 @@ class Lead:
     phone: str = ""
     email: str = ""
     website: str = ""
+    lat: float | None = None
+    lon: float | None = None
+    verification: str = "unverified"
+    osm_gaps: list[str] = field(default_factory=list)
+    osm_only_gaps: list[str] = field(default_factory=list)
+    google_filled: list[str] = field(default_factory=list)
+    rating: float | None = None
+    review_count: int | None = None
+    low_star_reviews: list[dict] = field(default_factory=list)
+    reviews_sampled: int = 0
+    platforms: list[str] = field(default_factory=list)
+    platform_urls: list[str] = field(default_factory=list)
+    google_maps_uri: str = ""
+    google_place_id: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.osm_gaps:
+            self.osm_gaps = list(self.gaps)
+        if self.verification == "unverified" and not self.osm_only_gaps:
+            self.osm_only_gaps = list(self.gaps)
 
     @property
     def score(self) -> int:
@@ -56,6 +79,9 @@ class Lead:
     @property
     def osm_url(self) -> str:
         return f"https://www.openstreetmap.org/{self.osm_id}"
+
+    def gap_label(self, gap: str) -> str:
+        return f"{gap}*" if gap in self.osm_only_gaps else gap
 
 
 def rank(leads: list[Lead]) -> list[Lead]:

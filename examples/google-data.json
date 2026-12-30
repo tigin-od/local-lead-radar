@@ -1,0 +1,19 @@
+{
+  "places": [
+    {
+      "osm_id": "node/7",
+      "name": "Demo Dental",
+      "website": "https://demodental.example",
+      "phone": "+90 216 000 00 00",
+      "opening_hours": "",
+      "rating": 3.8,
+      "review_count": 11,
+      "reviews": [
+        {"rating": 5, "text": "Friendly staff."},
+        {"rating": 2, "text": "Called twice and nobody answered."},
+        {"rating": 1, "text": "The listing said open but the clinic was closed."}
+      ],
+      "google_maps_uri": "https://maps.google.com/?cid=demo"
+    }
+  ]
+}
