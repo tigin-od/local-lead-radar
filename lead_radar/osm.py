@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -12,7 +13,9 @@ import urllib.request
 from pathlib import Path
 
 from lead_radar import __version__
+from lead_radar.platforms import match_platforms
 from lead_radar.scoring import Lead, find_gaps, is_chain, tag_value
+from lead_radar.textutil import clean, fold
 
 USER_AGENT = f"local-lead-radar/{__version__} (+https://github.com/tigin-od/local-lead-radar)"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
@@ -146,26 +149,36 @@ def _category(tags: dict[str, str], categories: list[str]) -> str | None:
 
 # Public bodies are rarely prospects for a freelancer.
 PUBLIC_OPERATORS = {"government", "public", "governmental", "municipality", "state"}
-PUBLIC_WORDS = ("aile sağlığı merkezi", "sağlık bakanlığı", "belediyesi")
-
-
-def _clean(value: str) -> str:
-    """Collapse whitespace and drop control characters from untrusted OSM text."""
-    return " ".join("".join(ch if ch.isprintable() else " " for ch in value).split())
+PUBLIC_OWNERSHIP = {"public", "government", "governmental", "state", "municipal", "municipality"}
+# Folded ASCII phrases. "saglik hizmetleri" catches Ümraniye 4 Nolu Sağlık Hizmetleri İstasyonu.
+PUBLIC_WORDS = (
+    "aile sagligi merkezi", "aile saglik merkezi", "saglik bakanligi", "belediyesi",
+    "saglik hizmetleri", "devlet hastanesi", "saglik ocagi", "toplum sagligi",
+    "ilce saglik", "saglik mudurlugu", "saglikli hayat merkezi", "verem savas",
+    "ana cocuk sagligi", "kamu hastane", "kaymakamligi", "valiligi", "112 acil",
+)
+_ASM = re.compile(r"\b(?:\d+\s*)?(?:nolu\s*)?asm\b")
 
 
 def is_public(tags: dict[str, str]) -> bool:
-    if tags.get("operator:type", "").lower() in PUBLIC_OPERATORS:
+    if fold(tags.get("operator:type", "")) in PUBLIC_OPERATORS:
         return True
-    text = f"{tags.get('name', '')} {tags.get('operator', '')}".replace("İ", "i").lower()
-    return any(word in text for word in PUBLIC_WORDS)
+    if fold(tags.get("ownership", "")) in PUBLIC_OWNERSHIP:
+        return True
+    text = fold(f"{tags.get('name', '')} {tags.get('operator', '')} {tags.get('official_name', '')}")
+    # Private clinics often use "özel" in the name; keep those unless a public tag is set.
+    if "ozel" in text.split():
+        return False
+    if any(word in text for word in PUBLIC_WORDS):
+        return True
+    return bool(_ASM.search(text))
 
 
 def to_leads(data: dict, categories: list[str], include_chains: bool = False) -> list[Lead]:
     leads: dict[str, Lead] = {}
     for el in data.get("elements", []):
         tags = el.get("tags") or {}
-        name = _clean(tags.get("name") or "")
+        name = clean(tags.get("name") or "")
         cat = _category(tags, categories)
         # Skip placeholder names such as "17" and mistagged transit stops.
         if not cat or not any(ch.isalpha() for ch in name) or "public_transport" in tags:
@@ -173,9 +186,15 @@ def to_leads(data: dict, categories: list[str], include_chains: bool = False) ->
         if is_public(tags) or (is_chain(tags) and not include_chains):
             continue
         osm_id = f"{el['type']}/{el['id']}"
-        leads[osm_id] = Lead(
+        lat = el.get("lat", (el.get("center") or {}).get("lat"))
+        lon = el.get("lon", (el.get("center") or {}).get("lon"))
+        lead = Lead(
             osm_id=osm_id, name=name, category=cat, gaps=find_gaps(tags),
-            phone=_clean(tag_value(tags, "phone")), email=_clean(tag_value(tags, "email")),
-            website=_clean(tag_value(tags, "website")),
+            phone=clean(tag_value(tags, "phone")), email=clean(tag_value(tags, "email")),
+            website=clean(tag_value(tags, "website")),
+            lat=float(lat) if lat is not None else None,
+            lon=float(lon) if lon is not None else None,
         )
+        match_platforms(lead)
+        leads[osm_id] = lead
     return list(leads.values())

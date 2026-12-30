@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from lead_radar import __version__, osm, outreach
+from lead_radar import __version__, google, osm, outreach
 from lead_radar.pipeline import STAGES, STALE_DAYS, Pipeline, PipelineError
 from lead_radar.scoring import GAPS, Lead, rank
 
@@ -44,6 +44,19 @@ def _with_fallback(args, grok_fn, offline_fn, *a, **kw):
     return offline_fn(*a, **kw), "offline"
 
 
+def _gap_cell(lead: Lead) -> str:
+    return ",".join(lead.gap_label(g) for g in lead.gaps) or "-"
+
+
+def _rating_cell(lead: Lead) -> str:
+    if lead.rating is None and lead.review_count is None:
+        return "-"
+    rating = f"{lead.rating:g}" if lead.rating is not None else "?"
+    count = str(lead.review_count) if lead.review_count is not None else "?"
+    extra = f" {len(lead.low_star_reviews)} low-star/{lead.reviews_sampled}" if lead.reviews_sampled else ""
+    return f"{rating}/{count}{extra}"
+
+
 def cmd_scan(args, pipe: Pipeline) -> None:
     cats = _split(args.categories) or osm.DEFAULT_CATEGORIES
     for cat in cats:
@@ -51,6 +64,8 @@ def cmd_scan(args, pipe: Pipeline) -> None:
             raise osm.OsmError(f"unknown category '{cat}'. Choose from: {', '.join(osm.CATEGORIES)}")
     if args.missing and args.missing not in GAPS:
         raise osm.OsmError(f"unknown gap '{args.missing}'. Choose from: {', '.join(GAPS)}")
+    if args.google_limit < 0:
+        raise osm.OsmError("--google-limit must be 0 or greater")
     if args.bbox:
         bbox = osm.parse_bbox(args.bbox)
         query, where = osm.build_query(cats, bbox=bbox), args.bbox
@@ -58,28 +73,68 @@ def cmd_scan(args, pipe: Pipeline) -> None:
         area_id, where = osm.resolve_area(args.area)
         query = osm.build_query(cats, area_id=area_id)
     found = osm.to_leads(osm.fetch(query), cats, include_chains=args.include_chains)
+    records = google.load_places(args.google_data) if args.google_data else []
+    key = "" if args.no_google else google.api_key()
+    ranked = rank(found)
+    stats = google.cross_check(
+        ranked, records=records, key=key, area=where, limit=args.google_limit,
+        pause=0.05 if key else 0.0,
+    )
     leads = [l for l in rank(found)
              if l.score >= args.min_score
              and (not args.missing or args.missing in l.gaps)
-             and (not args.reachable or l.phone or l.email)]
+             and (not args.reachable or l.phone or l.email)
+             and (not args.verified_only or l.verification == "google")]
     shown = leads[: args.limit]
     added = None
     if args.save:
         added = sum(pipe.add(l) for l in shown)
         pipe.save()
+    notes = []
+    if not records and not key:
+        notes.append("Gaps are OSM-only (unverified). Pass --google-data or set GOOGLE_PLACES_API_KEY to cross-check Google.")
+    elif stats["unverified"]:
+        notes.append(f"{stats['unverified']} lead(s) stayed unverified; their gaps are OSM-only.")
+    if stats["api_errors"]:
+        notes.append(f"{stats['api_errors']} Google lookup(s) failed; those leads stayed unverified.")
+    if key and args.google_limit and stats["api_lookups"] >= args.google_limit and stats["unverified"]:
+        notes.append(f"Google API lookups capped at --google-limit {args.google_limit}. Use 0 for no cap.")
     if args.json:
-        print(json.dumps({"area": where, "found": len(found), "matched": len(leads), "added": added,
-                          "leads": [{"osm_id": l.osm_id, "name": l.name, "category": l.category,
-                                     "score": l.score, "gaps": l.gaps, "url": l.osm_url} for l in shown]},
-                         ensure_ascii=False, indent=2))
+        print(json.dumps({
+            "area": where, "found": len(found), "matched": len(leads), "added": added,
+            "google": stats,
+            "leads": [{
+                "osm_id": l.osm_id, "name": l.name, "category": l.category, "score": l.score,
+                "gaps": l.gaps, "osm_only_gaps": l.osm_only_gaps, "google_filled": l.google_filled,
+                "verification": l.verification, "rating": l.rating, "review_count": l.review_count,
+                "low_star_reviews": l.low_star_reviews, "reviews_sampled": l.reviews_sampled,
+                "platforms": l.platforms, "platform_urls": l.platform_urls,
+                "url": l.osm_url, "google_maps_uri": l.google_maps_uri,
+            } for l in shown],
+        }, ensure_ascii=False, indent=2))
         return
     print(f"{where}\n{len(found)} businesses found, {len(leads)} match, showing {len(shown)}\n")
     if shown:
-        print(_table(["SCORE", "OSM ID", "CATEGORY", "NAME", "GAPS"],
-                     [[str(l.score), l.osm_id, l.category, l.name, ",".join(l.gaps) or "-"] for l in shown]))
+        print(_table(
+            ["SCORE", "OSM ID", "CATEGORY", "NAME", "VERIFY", "RATING", "PLATFORM", "GAPS"],
+            [[str(l.score), l.osm_id, l.category, l.name, l.verification, _rating_cell(l),
+              ",".join(l.platforms) or "-", _gap_cell(l)] for l in shown],
+        ))
+        if any(l.osm_only_gaps for l in shown):
+            print("\n* gap is OSM-only; Google did not confirm it.")
+        for lead in shown:
+            if lead.low_star_reviews:
+                sample = lead.low_star_reviews[0]
+                replied = sample.get("owner_replied")
+                reply = "" if replied is None else (" owner replied" if replied else " no owner reply in source")
+                print(f"  {lead.osm_id} low-star sample: [{sample.get('rating')}] {sample.get('text', '')[:80]}{reply}")
+    for note in notes:
+        print(note)
     if added is not None:
         print(f"\nAdded {added} new lead(s) to {pipe.path} ({len(shown) - added} already tracked).")
     print("\nData © OpenStreetMap contributors (ODbL)")
+    if any(l.verification == "google" for l in shown):
+        print("Google place data used for verification. Unknown fields were left unknown.")
 
 
 def cmd_add(args, pipe: Pipeline) -> None:
@@ -158,7 +213,7 @@ def cmd_summary(args, pipe: Pipeline) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="lead-radar", description="Find local businesses with incomplete "
-                                "OpenStreetMap listings and track them through a pipeline.")
+                                "map listings and track them through a pipeline.")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--db", default=os.environ.get("LEAD_RADAR_DB", "leads.csv"), help="pipeline CSV (default: leads.csv)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -175,6 +230,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--include-chains", action="store_true", help="keep branded chain businesses")
     s.add_argument("--save", action="store_true", help="add the shown leads to the pipeline")
     s.add_argument("--json", action="store_true")
+    s.add_argument("--google-data", help="JSON or CSV of Google place records for offline cross-check")
+    s.add_argument("--google-limit", type=int, default=25,
+                   help="max Google Places API lookups when a key is set (0 = no cap, default 25)")
+    s.add_argument("--no-google", action="store_true", help="skip the Google Places API even if a key is set")
+    s.add_argument("--verified-only", action="store_true", help="only show leads matched to a Google place")
     s.set_defaults(func=cmd_scan)
 
     s = sub.add_parser("add", help="add one lead by hand")
@@ -229,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         args.func(args, Pipeline(args.db))
-    except (osm.OsmError, PipelineError, OSError, UnicodeDecodeError) as exc:
+    except (osm.OsmError, google.GoogleError, PipelineError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

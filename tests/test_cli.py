@@ -9,6 +9,7 @@ from lead_radar import cli, osm, outreach
 @pytest.fixture(autouse=True)
 def no_key(monkeypatch):
     monkeypatch.delenv("XAI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_PLACES_API_KEY", raising=False)
 
 
 def run(tmp_path, *args):
@@ -85,3 +86,11 @@ def test_offline_drafts():
     for lang in ("en", "tr"):
         assert "X" in outreach.draft_offline({"name": "X", "gaps": "", "complaints": ""}, lang=lang)
     assert "web sitesi" in outreach.draft_offline({"name": "X", "gaps": "website"}, lang="tr")
+    unverified = outreach.draft_offline({"name": "X", "gaps": "website"})
+    assert "OpenStreetMap listing" in unverified and "have not verified the Google listing" in unverified
+    verified = outreach.draft_offline({"name": "X", "gaps": "website", "verification": "google"})
+    assert "Google Maps listing" in verified
+    linked = outreach.draft_offline({
+        "name": "X", "gaps": "website", "verification": "google", "platforms": "doktorsitesi",
+    })
+    assert "Doktorsitesi" in linked
